@@ -39,19 +39,22 @@ Describe 'PSTaskFramework Module' {
             $global:LASTEXITCODE | Should -Be 23
             Should -Invoke Start-Process -ModuleName PSTaskFramework -Times 1 -Exactly `
                 -ParameterFilter {
-                $encodedCommand = $ArgumentList -replace '^.* -ec ', ''
+                $encodedCommand = $ArgumentList.where({ $_ -eq '-encodedcommand' }, 'skip')[1]
                 $command = [Text.Encoding]::Unicode.GetString(
                     [Convert]::FromBase64String($encodedCommand)
                 )
-
-                $FilePath -eq 'C:\Program Files\PowerShell\7\pwsh.exe' -and
-                $WorkingDirectory -eq $TaskContext.WorkingDirectory -and
-                $Verb -eq 'RunAs' -and $Wait -and $PassThru -and
-                $command.Contains("adminTask -BuildScriptPath '$($TaskContext.BuildScriptPath)' ") -and
-                $command.Contains('-TaskName publish ') -and
-                $command.Contains("-TaskArgs @('package.zip') ") -and
-                $command.Contains('-DoNotWaitForKeyPress $True ') -and
-                $command.Contains("-ExtraScriptArgs @{Configuration = 'Release'}")
+                $FilePath | Should -Be 'C:\Program Files\PowerShell\7\pwsh.exe'
+                $WorkingDirectory | Should -Be $TaskContext.WorkingDirectory.FullName
+                $Verb | Should -Be 'RunAs'
+                $Wait | Should -BeTrue
+                $PassThru | Should -BeTrue
+                $command | Should -BeLikeExactly "*`nadminTask *"
+                $command | Should -BeLikeExactly "* -BuildScriptPath:'$($TaskContext.BuildScriptPath)'*"
+                $command | Should -BeLikeExactly "* -TaskName:'publish'*"
+                $command | Should -BeLikeExactly "* -TaskArgs:@('package.zip')*"
+                $command | Should -BeLikeExactly "* -DoNotWaitForKeyPress:`$True*"
+                $command | Should -BeLikeExactly "* -ExtraScriptArgs:@{Configuration = 'Release'}*"
+                $True
             }
         }
 
@@ -75,6 +78,58 @@ Describe 'PSTaskFramework Module' {
             { Invoke-TaskAsAdministrator -TaskName 'unknown' } | Should -Throw 'Task ''unknown'' not found.'
 
             Should -Invoke Start-Process -ModuleName PSTaskFramework -Times 0 -Exactly
+        }
+
+        It 'passes environment variables by name to the elevated task' {
+            Task 'foo' {}
+            $env:TEST_VAR = 'TestValue'
+
+            Invoke-TaskAsAdministrator -TaskName 'foo' -TaskArgs @() -EnvVars 'TEST_VAR'
+
+            $global:LASTEXITCODE | Should -Be 23
+            Should -Invoke Start-Process -ModuleName PSTaskFramework -Times 1 -Exactly `
+                -ParameterFilter {
+                $encodedCommand = $ArgumentList.where({ $_ -eq '-encodedcommand' }, 'skip')[1]
+                $command = [Text.Encoding]::Unicode.GetString(
+                    [Convert]::FromBase64String($encodedCommand)
+                )
+                $command | Should -BeLikeExactly "* -EnvVars:@{TEST_VAR = 'TestValue'}*"
+                $True
+            }
+        }
+
+        It 'passes environment variables hashtable to the elevated task' {
+            Task 'foo' {}
+
+            Invoke-TaskAsAdministrator -TaskName 'foo' -TaskArgs @() -EnvVars @{TEST_VAR = 'TestValue2' }
+
+            $global:LASTEXITCODE | Should -Be 23
+            Should -Invoke Start-Process -ModuleName PSTaskFramework -Times 1 -Exactly `
+                -ParameterFilter {
+                $encodedCommand = $ArgumentList.where({ $_ -eq '-encodedcommand' }, 'skip')[1]
+                $command = [Text.Encoding]::Unicode.GetString(
+                    [Convert]::FromBase64String($encodedCommand)
+                )
+                $command | Should -BeLikeExactly "* -EnvVars:@{TEST_VAR = 'TestValue2'}*"
+                $True
+            }
+        }
+
+        It 'passes environment variables to remove to the elevated task' {
+            Task 'foo' {}
+
+            Invoke-TaskAsAdministrator -TaskName 'foo' -TaskArgs @() -EnvVars @{REMOVE_ME = $Null }
+
+            $global:LASTEXITCODE | Should -Be 23
+            Should -Invoke Start-Process -ModuleName PSTaskFramework -Times 1 -Exactly `
+                -ParameterFilter {
+                $encodedCommand = $ArgumentList.where({ $_ -eq '-encodedcommand' }, 'skip')[1]
+                $command = [Text.Encoding]::Unicode.GetString(
+                    [Convert]::FromBase64String($encodedCommand)
+                )
+                $command | Should -BeLikeExactly '* -EnvVars:@{REMOVE_ME = $null}*'
+                $True
+            }
         }
     }
 }
